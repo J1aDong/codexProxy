@@ -36,6 +36,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{broadcast, OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
+mod native_passthrough;
 mod stream_decision;
 use stream_decision::{OutputDisposition, StreamDecisionState};
 
@@ -55,6 +56,7 @@ pub struct ProxyServer {
     gemini_reasoning_effort: GeminiReasoningEffortMapping,
     max_concurrency: u32,
     ignore_probe_requests: bool,
+    drop_response_metadata: bool,
     allow_count_tokens_fallback_estimate: bool,
     enable_codex_fast_mode: bool,
     force_stream_for_codex: bool,
@@ -113,6 +115,7 @@ pub struct RuntimeConfigUpdate {
     pub ctx: TransformContext,
     pub codex_route: Option<RuntimeRouteUpdate>,
     pub ignore_probe_requests: bool,
+    pub drop_response_metadata: bool,
     pub allow_count_tokens_fallback_estimate: bool,
     pub enable_codex_fast_mode: bool,
     pub force_stream_for_codex: bool,
@@ -187,6 +190,7 @@ struct RuntimeConfigState {
     claude_route: RuntimeRouteState,
     codex_route: RuntimeRouteState,
     ignore_probe_requests: bool,
+    drop_response_metadata: bool,
     allow_count_tokens_fallback_estimate: bool,
     enable_codex_fast_mode: bool,
     force_stream_for_codex: bool,
@@ -241,6 +245,7 @@ impl From<RuntimeConfigUpdate> for RuntimeConfigState {
             claude_route,
             codex_route,
             ignore_probe_requests: value.ignore_probe_requests,
+            drop_response_metadata: value.drop_response_metadata,
             allow_count_tokens_fallback_estimate: value.allow_count_tokens_fallback_estimate,
             enable_codex_fast_mode: value.enable_codex_fast_mode,
             force_stream_for_codex: value.force_stream_for_codex,
@@ -4133,6 +4138,7 @@ async fn handle_codex_native_passthrough(
     image_generation_url: &str,
     image_generation_api_key: Option<String>,
     strip_image_generation_tool: bool,
+    drop_response_metadata: bool,
 ) -> Result<Response<BoxBody<Bytes, Infallible>>, Infallible> {
     let _ = log_tx.send(format!("[NATIVE_PASSTHROUGH] #{} path={}", request_id, routed_path));
     let method = req.method().clone();
@@ -4380,6 +4386,7 @@ let upstream_response = match upstream_req.send().await {
             upstream_response.bytes_stream(),
             log_tx_clone,
             request_id_clone,
+            drop_response_metadata,
         ));
         return Ok(response_builder.body(BoxBody::new(stream_body)).unwrap());
     }
@@ -4512,23 +4519,18 @@ fn map_native_passthrough_stream<S, E>(
     stream: S,
     log_tx: broadcast::Sender<String>,
     request_id: String,
+    drop_response_metadata: bool,
 ) -> impl futures_util::Stream<Item = Result<Frame<Bytes>, Infallible>>
 where
-    S: futures_util::Stream<Item = Result<Bytes, E>>,
+    S: futures_util::Stream<Item = Result<Bytes, E>> + Send + Sync + 'static,
     E: std::fmt::Display,
 {
-    stream.scan((), move |_, result| {
-        std::future::ready(match result {
-            Ok(bytes) => Some(Ok(Frame::data(bytes))),
-            Err(error) => {
-                let _ = log_tx.send(format!(
-                    "[Error] #{} upstream stream error: {}",
-                    request_id, error
-                ));
-                None
-            }
-        })
-    })
+    native_passthrough::map_native_passthrough_stream(
+        stream,
+        log_tx,
+        request_id,
+        drop_response_metadata,
+    )
 }
 
 fn parse_seconds_str(s: &str) -> Option<u64> {
@@ -5271,6 +5273,7 @@ impl ProxyServer {
             gemini_reasoning_effort: GeminiReasoningEffortMapping::default(),
             max_concurrency: 0,
             ignore_probe_requests: false,
+            drop_response_metadata: true,
             allow_count_tokens_fallback_estimate: true,
             enable_codex_fast_mode: true,
             force_stream_for_codex: true,
@@ -5359,6 +5362,11 @@ impl ProxyServer {
 
     pub fn with_ignore_probe_requests(mut self, ignore: bool) -> Self {
         self.ignore_probe_requests = ignore;
+        self
+    }
+
+    pub fn with_drop_response_metadata(mut self, drop: bool) -> Self {
+        self.drop_response_metadata = drop;
         self
     }
 
@@ -5552,6 +5560,7 @@ impl ProxyServer {
             ctx: base_ctx,
             codex_route,
             ignore_probe_requests: self.ignore_probe_requests,
+            drop_response_metadata: self.drop_response_metadata,
             allow_count_tokens_fallback_estimate: self.allow_count_tokens_fallback_estimate,
             enable_codex_fast_mode: self.enable_codex_fast_mode,
             force_stream_for_codex: self.force_stream_for_codex,
@@ -5866,6 +5875,7 @@ async fn handle_request(
     ctx.enable_codex_fast_mode = runtime_state.enable_codex_fast_mode;
     ctx.enable_skill_routing_hint = runtime_state.enable_skill_routing_hint;
     let ignore_probe_requests = runtime_state.ignore_probe_requests;
+    let drop_response_metadata = runtime_state.drop_response_metadata;
     let allow_count_tokens_fallback_estimate = runtime_state.allow_count_tokens_fallback_estimate;
     let prefer_codex_v1_path = runtime_state.prefer_codex_v1_path;
     let enable_stateful_responses_chain = runtime_state.enable_stateful_responses_chain;
@@ -5892,6 +5902,7 @@ async fn handle_request(
             &image_generation_url,
             route_state.image_generation_api_key,
             route_state.strip_image_generation_tool,
+            drop_response_metadata,
         )
         .await;
     }
@@ -9273,6 +9284,7 @@ mod tests {
                 strip_image_generation_tool: false,
             }),
             ignore_probe_requests: false,
+            drop_response_metadata: true,
             allow_count_tokens_fallback_estimate: true,
             enable_codex_fast_mode: true,
             force_stream_for_codex: true,
@@ -11863,7 +11875,12 @@ data: {"type":"ping"}
         ]);
 
         let frames: Vec<_> =
-            super::map_native_passthrough_stream(upstream, log_tx, "req-stream-error".to_string())
+            super::map_native_passthrough_stream(
+                upstream,
+                log_tx,
+                "req-stream-error".to_string(),
+                true,
+            )
                 .collect()
                 .await;
         let payloads: Vec<_> = frames

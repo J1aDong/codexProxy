@@ -160,6 +160,17 @@
           class="flex items-start gap-3 p-3 rounded-lg border cursor-pointer dark:border-dark-border"
           :class="form.proxyMode === 'load_balancer' ? 'border-dark-border' : 'border-gray-200'"
         >
+          <input v-model="localDropResponseMetadata" type="checkbox" class="mt-1" />
+          <div class="flex-1">
+            <div class="text-sm font-medium text-apple-text-primary dark:text-dark-text-primary">{{ t('advancedDropResponseMetadataLabel') }}</div>
+            <div class="text-xs text-apple-text-secondary dark:text-dark-text-secondary mt-1">{{ t('advancedDropResponseMetadataTip') }}</div>
+          </div>
+        </label>
+
+        <label
+          class="flex items-start gap-3 p-3 rounded-lg border cursor-pointer dark:border-dark-border"
+          :class="form.proxyMode === 'load_balancer' ? 'border-dark-border' : 'border-gray-200'"
+        >
           <input v-model="localAllowCountTokensFallbackEstimate" type="checkbox" class="mt-1" />
           <div class="flex-1">
             <div class="text-sm font-medium text-apple-text-primary dark:text-dark-text-primary">{{ t('advancedCountTokensFallbackLabel') }}</div>
@@ -320,6 +331,7 @@ const localTestModelId = ref('gpt-5.6-terra')
 const localLbModelCooldownSeconds = ref<number | null>(3600)
 const localLbTransientBackoffSeconds = ref<number | null>(6)
 const localIgnoreProbeRequests = ref(false)
+const localDropResponseMetadata = ref(true)
 const localAllowCountTokensFallbackEstimate = ref(true)
 const localEnableCodexFastMode = ref(true)
 const localAllowExternalAccess = ref(false)
@@ -443,6 +455,7 @@ const DEFAULT_CONFIG = {
   lbModelCooldownSeconds: 3600,
   lbTransientBackoffSeconds: 6,
   ignoreProbeRequests: false,
+  dropResponseMetadata: true,
   allowCountTokensFallbackEstimate: true,
   enableCodexFastMode: true,
   allowExternalAccess: false,
@@ -475,6 +488,7 @@ const form = reactive({
   lbModelCooldownSeconds: DEFAULT_CONFIG.lbModelCooldownSeconds,
   lbTransientBackoffSeconds: DEFAULT_CONFIG.lbTransientBackoffSeconds,
   ignoreProbeRequests: DEFAULT_CONFIG.ignoreProbeRequests,
+  dropResponseMetadata: DEFAULT_CONFIG.dropResponseMetadata,
   allowCountTokensFallbackEstimate: DEFAULT_CONFIG.allowCountTokensFallbackEstimate,
   enableCodexFastMode: DEFAULT_CONFIG.enableCodexFastMode,
   allowExternalAccess: DEFAULT_CONFIG.allowExternalAccess,
@@ -777,6 +791,7 @@ const openAdvancedSettings = () => {
   localLbModelCooldownSeconds.value = form.lbModelCooldownSeconds
   localLbTransientBackoffSeconds.value = form.lbTransientBackoffSeconds
   localIgnoreProbeRequests.value = form.ignoreProbeRequests
+  localDropResponseMetadata.value = form.dropResponseMetadata
   localAllowCountTokensFallbackEstimate.value = form.allowCountTokensFallbackEstimate
   localEnableCodexFastMode.value = form.enableCodexFastMode
   localAllowExternalAccess.value = form.allowExternalAccess
@@ -811,6 +826,7 @@ const saveAdvancedSettings = async () => {
   form.lbModelCooldownSeconds = Math.max(1, Math.floor(localLbModelCooldownSeconds.value ?? DEFAULT_CONFIG.lbModelCooldownSeconds))
   form.lbTransientBackoffSeconds = Math.max(1, Math.floor(localLbTransientBackoffSeconds.value ?? DEFAULT_CONFIG.lbTransientBackoffSeconds))
   form.ignoreProbeRequests = localIgnoreProbeRequests.value
+  form.dropResponseMetadata = localDropResponseMetadata.value
   form.allowCountTokensFallbackEstimate = localAllowCountTokensFallbackEstimate.value
   form.enableCodexFastMode = localEnableCodexFastMode.value
   const bindModeChanged = form.allowExternalAccess !== localAllowExternalAccess.value
@@ -961,6 +977,9 @@ const handleConfigImported = async () => {
     }
     if (typeof savedConfig.ignoreProbeRequests === 'boolean') {
       form.ignoreProbeRequests = savedConfig.ignoreProbeRequests
+    }
+    if (typeof savedConfig.dropResponseMetadata === 'boolean') {
+      form.dropResponseMetadata = savedConfig.dropResponseMetadata
     }
     if (typeof savedConfig.allowCountTokensFallbackEstimate === 'boolean') {
       form.allowCountTokensFallbackEstimate = savedConfig.allowCountTokensFallbackEstimate
@@ -1382,6 +1401,7 @@ const resetDefaults = () => {
   form.lbModelCooldownSeconds = DEFAULT_CONFIG.lbModelCooldownSeconds
   form.lbTransientBackoffSeconds = DEFAULT_CONFIG.lbTransientBackoffSeconds
   form.ignoreProbeRequests = DEFAULT_CONFIG.ignoreProbeRequests
+  form.dropResponseMetadata = DEFAULT_CONFIG.dropResponseMetadata
   form.allowCountTokensFallbackEstimate = DEFAULT_CONFIG.allowCountTokensFallbackEstimate
   form.enableCodexFastMode = DEFAULT_CONFIG.enableCodexFastMode
   form.allowExternalAccess = DEFAULT_CONFIG.allowExternalAccess
@@ -1425,6 +1445,7 @@ const buildProxyConfig = (force = false): ProxyConfigV2 => ({
   lbModelCooldownSeconds: form.lbModelCooldownSeconds,
   lbTransientBackoffSeconds: form.lbTransientBackoffSeconds,
   ignoreProbeRequests: form.ignoreProbeRequests,
+  dropResponseMetadata: form.dropResponseMetadata,
   allowCountTokensFallbackEstimate: form.allowCountTokensFallbackEstimate,
   enableCodexFastMode: form.enableCodexFastMode,
   allowExternalAccess: form.allowExternalAccess,
@@ -1689,6 +1710,9 @@ onMounted(() => {
         if (typeof savedConfig.ignoreProbeRequests === 'boolean') {
           form.ignoreProbeRequests = savedConfig.ignoreProbeRequests
         }
+        if (typeof savedConfig.dropResponseMetadata === 'boolean') {
+          form.dropResponseMetadata = savedConfig.dropResponseMetadata
+        }
         if (typeof savedConfig.allowCountTokensFallbackEstimate === 'boolean') {
           form.allowCountTokensFallbackEstimate = savedConfig.allowCountTokensFallbackEstimate
         }
@@ -1703,6 +1727,7 @@ onMounted(() => {
         localLbModelCooldownSeconds.value = form.lbModelCooldownSeconds
         localLbTransientBackoffSeconds.value = form.lbTransientBackoffSeconds
         localIgnoreProbeRequests.value = form.ignoreProbeRequests
+        localDropResponseMetadata.value = form.dropResponseMetadata
         localAllowCountTokensFallbackEstimate.value = form.allowCountTokensFallbackEstimate
         localEnableCodexFastMode.value = form.enableCodexFastMode
         localAllowExternalAccess.value = form.allowExternalAccess
@@ -1771,6 +1796,7 @@ watch(
     () => form.lbModelCooldownSeconds,
     () => form.lbTransientBackoffSeconds,
     () => form.ignoreProbeRequests,
+    () => form.dropResponseMetadata,
     () => form.allowCountTokensFallbackEstimate,
     () => form.proxyMode,
     () => form.loadBalancer,

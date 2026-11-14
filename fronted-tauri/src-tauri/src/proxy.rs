@@ -393,6 +393,13 @@ pub struct ProxyConfig {
     pub max_concurrency: u32,
     #[serde(rename = "ignoreProbeRequests", default)]
     pub ignore_probe_requests: bool,
+    /// Grok compatibility switch. Native Codex Responses streams drop events Grok
+    /// Build cannot deserialize: `response.metadata`, `keepalive`, and `ping`.
+    #[serde(
+        rename = "dropResponseMetadata",
+        default = "default_drop_response_metadata"
+    )]
+    pub drop_response_metadata: bool,
     #[serde(rename = "testModelId", default = "default_test_model_id")]
     pub test_model_id: String,
     #[serde(
@@ -587,6 +594,10 @@ fn default_force_stream_for_codex() -> bool {
     true
 }
 
+fn default_drop_response_metadata() -> bool {
+    true
+}
+
 fn default_enable_sse_frame_parser() -> bool {
     true
 }
@@ -711,6 +722,7 @@ fn default_proxy_config() -> ProxyConfig {
         gemini_model_preset: default_gemini_model_preset(),
         max_concurrency: 0,
         ignore_probe_requests: false,
+        drop_response_metadata: default_drop_response_metadata(),
         test_model_id: default_test_model_id(),
         allow_count_tokens_fallback_estimate: default_allow_count_tokens_fallback_estimate(),
         enable_codex_fast_mode: default_enable_codex_fast_mode(),
@@ -1051,6 +1063,7 @@ fn build_runtime_update(
             strip_image_generation_tool: config.codex_config.strip_image_generation_tool,
         }),
         ignore_probe_requests: config.ignore_probe_requests,
+        drop_response_metadata: config.drop_response_metadata,
         allow_count_tokens_fallback_estimate: config.allow_count_tokens_fallback_estimate,
         enable_codex_fast_mode: config.enable_codex_fast_mode,
         force_stream_for_codex: config.force_stream_for_codex,
@@ -2199,6 +2212,7 @@ async fn start_proxy_with_manager(
         })
         .with_gemini_reasoning_effort(config.gemini_reasoning_effort.to_gemini_mapping())
         .with_ignore_probe_requests(config.ignore_probe_requests)
+        .with_drop_response_metadata(config.drop_response_metadata)
         .with_allow_count_tokens_fallback_estimate(config.allow_count_tokens_fallback_estimate)
         .with_enable_codex_fast_mode(config.enable_codex_fast_mode)
         .with_force_stream_for_codex(config.force_stream_for_codex)
@@ -2656,6 +2670,7 @@ mod tests {
         assert_eq!(config.codex_config.selected_endpoint_id, "codex-default");
         assert_eq!(config.codex_config.converter, "codex");
         assert_eq!(config.codex_config.endpoint_options.len(), 1);
+        assert!(config.drop_response_metadata);
     }
 
     #[test]

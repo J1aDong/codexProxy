@@ -115,6 +115,8 @@ export default {
     advancedTestModelIdPlaceholder: 'default gpt-5.6-terra',
     advancedIgnoreProbeLabel: 'Ignore startup probe requests (foo/count)',
     advancedIgnoreProbeTip: 'Return locally for probe-like requests to reduce pointless upstream calls and 429 risk.',
+    advancedDropResponseMetadataLabel: 'Grok compatibility',
+    advancedDropResponseMetadataTip: 'When enabled, native Codex Responses streams omit events Grok rejects and that fail the turn: response.metadata, keepalive, and ping. Turn this off to forward those events unchanged.',
     advancedCountTokensFallbackLabel: 'Allow estimate fallback when count_tokens fails',
     advancedCountTokensFallbackTip: 'Enabled is more stable; disable to surface upstream failures for debugging.',
     advancedCodexFastModeLabel: 'Enable Codex Fast Mode (Priority processing)',

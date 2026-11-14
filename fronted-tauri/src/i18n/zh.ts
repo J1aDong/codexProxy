@@ -115,6 +115,8 @@ export default {
     advancedTestModelIdPlaceholder: '默认 gpt-5.6-terra',
     advancedIgnoreProbeLabel: '忽略启动探测请求（foo/count）',
     advancedIgnoreProbeTip: '仅对短探测请求本地快速返回，减少无意义上游调用与 429 风险。',
+    advancedDropResponseMetadataLabel: '兼容 Grok',
+    advancedDropResponseMetadataTip: '开启后，Codex 原生 Responses 流转发时会去掉 Grok 不认识、碰到就会整轮失败的事件：response.metadata、keepalive、ping。关闭则原样转发。',
     advancedCountTokensFallbackLabel: 'count_tokens 失败时允许估算回退',
     advancedCountTokensFallbackTip: '开启后更稳定；关闭后会在上游失败时直接返回错误，便于排查。',
     advancedCodexFastModeLabel: '启用 Codex Fast 模式（Priority processing）',
