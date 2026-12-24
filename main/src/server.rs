@@ -562,10 +562,8 @@ fn resolve_model_for_converter(
             let effort = crate::models::get_reasoning_effort(input_model, reasoning_mapping);
             let model = match effort {
                 ReasoningEffort::Xhigh => anthropic_model_mapping.opus.trim(),
-                ReasoningEffort::High | ReasoningEffort::Medium => {
-                    anthropic_model_mapping.sonnet.trim()
-                }
                 ReasoningEffort::Low => anthropic_model_mapping.haiku.trim(),
+                _ => anthropic_model_mapping.sonnet.trim(),
             };
             if !model.is_empty() {
                 return model.to_string();
@@ -589,21 +587,20 @@ fn resolve_model_for_converter(
         return input_model.to_string();
     }
 
-    let effort = crate::models::get_reasoning_effort(input_model, reasoning_mapping);
     if converter.eq_ignore_ascii_case("gemini") {
+        let effort = crate::models::get_reasoning_effort(input_model, reasoning_mapping);
         return match effort {
             ReasoningEffort::Xhigh => gemini_reasoning_effort.opus.clone(),
-            ReasoningEffort::High | ReasoningEffort::Medium => {
-                gemini_reasoning_effort.sonnet.clone()
-            }
             ReasoningEffort::Low => gemini_reasoning_effort.haiku.clone(),
+            _ => gemini_reasoning_effort.sonnet.clone(),
         };
     }
 
-    match effort {
-        ReasoningEffort::Xhigh => codex_model_mapping.opus.clone(),
-        ReasoningEffort::High | ReasoningEffort::Medium => codex_model_mapping.sonnet.clone(),
-        ReasoningEffort::Low => codex_model_mapping.haiku.clone(),
+    // Codex 的模型和推理强度独立配置，切换强度不能跨槽位选模型。
+    match detect_model_family(input_model) {
+        Some("opus") => codex_model_mapping.opus.clone(),
+        Some("haiku") => codex_model_mapping.haiku.clone(),
+        _ => codex_model_mapping.sonnet.clone(),
     }
 }
 
@@ -9168,6 +9165,67 @@ mod tests {
             enable_codex_fast_mode: true,
             enable_skill_routing_hint: false,
         }
+    }
+
+    #[test]
+    fn codex_persistent_keeps_the_configured_slot_and_reaches_responses() {
+        let mut ctx = test_transform_context("codex");
+        let backend = super::build_backend_by_converter("codex");
+        let log_tx = broadcast::channel(8).0;
+        for slot in ["opus", "sonnet", "haiku"] {
+            let input = format!("claude-{slot}-4-6");
+            ctx.codex_model_mapping =
+                serde_json::from_value(json!({(slot): "gpt-6.3-astra"})).unwrap();
+            ctx.reasoning_mapping = serde_json::from_value(json!({(slot): "persistent"})).unwrap();
+            let request: AnthropicRequest = serde_json::from_value(json!({
+                "model": input,
+                "thinking": {"type": "adaptive"},
+                "messages": [{"role": "user", "content": "检查项目"}]
+            }))
+            .unwrap();
+            let model = super::resolve_model_for_converter(
+                "codex",
+                &input,
+                &ctx.reasoning_mapping,
+                &ctx.codex_model_mapping,
+                &ctx.anthropic_model_mapping,
+                &ctx.openai_model_mapping,
+                &ctx.gemini_reasoning_effort,
+            );
+            let (body, _) = super::transform_request_with_optional_codex_effort_override(
+                "codex", &backend, &request, &log_tx, &ctx, &model, None, true,
+            );
+            assert_eq!(body["model"], "gpt-6.3-astra", "{slot}");
+            assert_eq!(body["reasoning"]["effort"], "persistent", "{slot}");
+        }
+    }
+
+    #[test]
+    fn codex_persistent_candidate_respects_explicit_thinking_disable() {
+        let ctx = test_transform_context("codex");
+        let backend = super::build_backend_by_converter("codex");
+        let log_tx = broadcast::channel(8).0;
+        let mut request: AnthropicRequest = serde_json::from_value(json!({
+            "model": "claude-sonnet-4-6",
+            "messages": [{"role": "user", "content": "检查项目"}]
+        }))
+        .unwrap();
+        let encode = |request: &AnthropicRequest| {
+            super::transform_request_with_optional_codex_effort_override(
+                "codex",
+                &backend,
+                request,
+                &log_tx,
+                &ctx,
+                "gpt-6.3-astra",
+                Some(super::ReasoningEffort::from_str("persistent")),
+                true,
+            )
+            .0
+        };
+        assert_eq!(encode(&request)["reasoning"]["effort"], "persistent");
+        request.thinking = Some(serde_json::from_value(json!({"type": "disabled"})).unwrap());
+        assert!(encode(&request).get("reasoning").is_none());
     }
 
     #[test]

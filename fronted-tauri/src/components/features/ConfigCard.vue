@@ -1446,6 +1446,9 @@ const effortLabelMap: Record<string, string> = {
   medium: 'Medium',
   high: 'High',
   xhigh: 'Extra High',
+  max: 'Max',
+  ultra: 'Ultra',
+  get persistent() { return t('effortPersistent') },
 }
 
 const toEffortOptions = (efforts: string[]) =>

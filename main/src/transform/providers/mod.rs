@@ -2,7 +2,7 @@ use super::{
     CountTokensMode, PreparedCountTokensRequest, PreparedRequest, RequestEnvelopeHints,
     TransformContext,
 };
-use crate::models::get_reasoning_effort;
+use crate::models::{get_reasoning_effort, ReasoningEffort};
 use crate::transform::unified::{
     UnifiedChatRequest, UnifiedContent, UnifiedMessage, UnifiedMessageRole, UnifiedToolChoice,
 };
@@ -363,18 +363,19 @@ fn encode_codex_body(
     if let Some(choice) = encode_codex_tool_choice(unified) {
         body["tool_choice"] = choice;
     }
-    if unified
-        .reasoning
-        .as_ref()
-        .map(|reasoning| reasoning.enabled)
-        .unwrap_or(false)
-    {
+    let configured = get_reasoning_effort(&unified.model, &ctx.reasoning_mapping);
+    // 新档位需用户显式选择。未传 thinking 时沿用所选新档位，显式关闭时仍以客户端为准。
+    let reasoning = unified.reasoning.as_ref();
+    let enabled = reasoning.map_or(
+        matches!(
+            configured,
+            ReasoningEffort::Max | ReasoningEffort::Ultra | ReasoningEffort::Persistent
+        ),
+        |r| r.enabled,
+    );
+    if enabled {
         body["reasoning"] = json!({
-            "effort": unified
-                .reasoning
-                .as_ref()
-                .and_then(|reasoning| reasoning.effort.clone())
-                .unwrap_or_else(|| get_reasoning_effort(&unified.model, &ctx.reasoning_mapping).as_str().to_string()),
+            "effort": reasoning.and_then(|r| r.effort.as_deref()).unwrap_or(configured.as_str()),
             "summary": "detailed",
         });
     }

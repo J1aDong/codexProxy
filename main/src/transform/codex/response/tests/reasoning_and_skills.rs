@@ -50,6 +50,20 @@ fn test_reasoning_effort_from_str() {
 }
 
 #[test]
+fn codex_extended_efforts_survive_config_round_trip() {
+    for name in ["persistent", "max", "ultra"] {
+        let effort = ReasoningEffort::from_str(&name.to_uppercase());
+        assert_eq!(effort.as_str(), name);
+        let encoded = serde_json::to_value(effort).unwrap();
+        assert_eq!(encoded, name);
+        assert_eq!(
+            serde_json::from_value::<ReasoningEffort>(encoded).unwrap(),
+            effort
+        );
+    }
+}
+
+#[test]
 fn test_unknown_model_defaults_to_medium() {
     let mapping = ReasoningEffortMapping::default();
     let effort = get_reasoning_effort("gpt-4-turbo", &mapping);

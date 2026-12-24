@@ -405,6 +405,9 @@ const DEFAULT_CODEX_CLIENT_CONFIG: CodexClientConfig = {
   selectedImageGenerationEndpointId: '',
 }
 
+const ASTRA_MODEL = 'gpt-6.3-astra'
+const ASTRA_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']
+
 const DEFAULT_CONFIG = {
   port: 8889,
   targetUrl: DEFAULT_ENDPOINT_OPTION.url,
@@ -434,6 +437,7 @@ const DEFAULT_CONFIG = {
     haiku: null as number | null,
   },
   codexEffortCapabilityMap: {
+    [ASTRA_MODEL]: ASTRA_EFFORTS,
     'gpt-5.3-codex': ['low', 'medium', 'high', 'xhigh'],
     'gpt-5.4': ['low', 'medium', 'high', 'xhigh'],
     'gpt-5.2-codex': ['low', 'medium', 'high', 'xhigh'],
@@ -576,7 +580,7 @@ const migrateCodexModelMapping = (mapping: { opus: string; sonnet: string; haiku
 })
 
 const normalizeCapabilityMap = (input: unknown): CodexEffortCapabilityMap => {
-  const allowedEfforts = new Set(['low', 'medium', 'high', 'xhigh'])
+  const allowedEfforts = new Set(ASTRA_EFFORTS)
   const fallback = JSON.parse(JSON.stringify(DEFAULT_CONFIG.codexEffortCapabilityMap)) as CodexEffortCapabilityMap
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return fallback
@@ -598,6 +602,8 @@ const normalizeCapabilityMap = (input: unknown): CodexEffortCapabilityMap => {
     return fallback
   }
 
+  // 给旧预设补上新模型，保留用户为该模型指定的档位范围。
+  result[ASTRA_MODEL] ??= [...ASTRA_EFFORTS]
   return result
 }
 
@@ -1694,6 +1700,9 @@ onMounted(() => {
             sonnet: savedConfig.codexModelMapping.sonnet || DEFAULT_CONFIG.codexModelMapping.sonnet,
             haiku: savedConfig.codexModelMapping.haiku || DEFAULT_CONFIG.codexModelMapping.haiku,
           })
+        }
+        if (savedConfig.reasoningEffort) {
+          form.reasoningEffort = { ...form.reasoningEffort, ...savedConfig.reasoningEffort }
         }
         form.anthropicModelMapping = savedConfig.anthropicModelMapping
           ? normalizeAnthropicModelMapping(savedConfig.anthropicModelMapping)

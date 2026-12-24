@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum ReasoningEffort {
+    Persistent,
+    Ultra,
+    Max,
     Xhigh,
     High,
     #[default]
@@ -13,6 +16,9 @@ pub enum ReasoningEffort {
 impl ReasoningEffort {
     pub fn as_str(&self) -> &'static str {
         match self {
+            ReasoningEffort::Persistent => "persistent",
+            ReasoningEffort::Ultra => "ultra",
+            ReasoningEffort::Max => "max",
             ReasoningEffort::Xhigh => "xhigh",
             ReasoningEffort::High => "high",
             ReasoningEffort::Medium => "medium",
@@ -24,6 +30,9 @@ impl ReasoningEffort {
 impl ReasoningEffort {
     pub fn from_str(s: &str) -> Self {
         match s.to_lowercase().as_str() {
+            "persistent" => ReasoningEffort::Persistent,
+            "ultra" => ReasoningEffort::Ultra,
+            "max" => ReasoningEffort::Max,
             "xhigh" => ReasoningEffort::Xhigh,
             "high" => ReasoningEffort::High,
             "medium" => ReasoningEffort::Medium,
