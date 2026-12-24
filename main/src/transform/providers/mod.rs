@@ -364,12 +364,15 @@ fn encode_codex_body(
         body["tool_choice"] = choice;
     }
     let configured = get_reasoning_effort(&unified.model, &ctx.reasoning_mapping);
-    // 新档位需用户显式选择。未传 thinking 时沿用所选新档位，显式关闭时仍以客户端为准。
+    // 旧档位沿用客户端的 thinking 开关，其余档位按配置发送，显式关闭优先。
     let reasoning = unified.reasoning.as_ref();
     let enabled = reasoning.map_or(
-        matches!(
+        !matches!(
             configured,
-            ReasoningEffort::Max | ReasoningEffort::Ultra | ReasoningEffort::Persistent
+            ReasoningEffort::Low
+                | ReasoningEffort::Medium
+                | ReasoningEffort::High
+                | ReasoningEffort::Xhigh
         ),
         |r| r.enabled,
     );

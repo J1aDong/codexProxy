@@ -196,6 +196,7 @@
                     <Select
                       v-model="form.reasoningEffort.opus"
                       :options="codexEffortOptionsBySlot.opus"
+                      :custom-placeholder="t('effortCustom')"
                       :label="t('effortLevel')"
                     />
                   </div>
@@ -217,6 +218,7 @@
                     <Select
                       v-model="form.reasoningEffort.sonnet"
                       :options="codexEffortOptionsBySlot.sonnet"
+                      :custom-placeholder="t('effortCustom')"
                       :label="t('effortLevel')"
                     />
                   </div>
@@ -238,6 +240,7 @@
                     <Select
                       v-model="form.reasoningEffort.haiku"
                       :options="codexEffortOptionsBySlot.haiku"
+                      :custom-placeholder="t('effortCustom')"
                       :label="t('effortLevel')"
                     />
                   </div>
@@ -450,6 +453,7 @@
                         <Select
                           :model-value="getCandidateReasoningEffortValue(slot, candidate)"
                           :options="getCodexEffortOptionsByCandidate(slot, candidate)"
+                          :custom-placeholder="t('effortCustom')"
                           :label="t('lbCodexEffort')"
                           @change="(value) => handleUpdateSlotCandidateReasoningEffort(slot, idx, String(value))"
                         />
@@ -1179,34 +1183,16 @@ const getDefaultModelForSlot = (slot: ModelSlot, converter: LbConverterType): st
   return ''
 }
 
-const getAllowedCodexEffortsByModel = (
-  model: string,
-  capabilityMap?: Record<string, string[]>,
-): string[] => {
-  if (capabilityMap?.[model]) return capabilityMap[model]
-  return props.form.codexEffortCapabilityMap[model] || ['medium', 'high']
-}
-
 const normalizeCandidateByConverter = (
   slot: ModelSlot,
   candidate: LbSlotEndpointRef,
   converter: LbConverterType,
-  capabilityMap?: Record<string, string[]>,
 ): LbSlotEndpointRef => {
   if (converter === 'codex') {
-    const nextModel = candidate.customModelName || getDefaultModelForSlot(slot, 'codex')
-    const allowed = getAllowedCodexEffortsByModel(nextModel, capabilityMap)
-    const slotFallback = props.form.reasoningEffort[slot]
-    const nextEffort = candidate.customReasoningEffort && allowed.includes(candidate.customReasoningEffort)
-      ? candidate.customReasoningEffort
-      : allowed.includes(slotFallback)
-        ? slotFallback
-        : allowed[0]
-
     return {
       ...candidate,
-      customModelName: nextModel,
-      customReasoningEffort: nextEffort,
+      customModelName: candidate.customModelName || getDefaultModelForSlot(slot, 'codex'),
+      customReasoningEffort: getCandidateReasoningEffortValue(slot, candidate),
     }
   }
 
@@ -1270,7 +1256,7 @@ const buildCandidateFromEndpointSnapshot = (
     candidate.customModelName = endpointModel || undefined
   }
 
-  return normalizeCandidateByConverter(slot, candidate, converter, endpoint.codexEffortCapabilityMap)
+  return normalizeCandidateByConverter(slot, candidate, converter)
 }
 
 const handleAddSlotCandidateFromEndpoint = (slot: ModelSlot, endpointId: string) => {
@@ -1376,28 +1362,13 @@ const handleUpdateSlotCandidateModel = (slot: ModelSlot, idx: number, model: str
   })
 }
 
+const getCandidateReasoningEffortValue = (slot: ModelSlot, candidate: LbSlotEndpointRef) =>
+  candidate.customReasoningEffort || props.form.reasoningEffort[slot]
+
 const getCodexEffortOptionsByCandidate = (slot: ModelSlot, candidate: LbSlotEndpointRef) => {
   const model = getCandidateModelValue(slot, candidate)
-  const allowed = getAllowedCodexEffortsByModel(model)
-  return allowed.map((effort) => ({
-    value: effort,
-    label: effortLabelMap[effort] || effort,
-  }))
-}
-
-const getCandidateReasoningEffortValue = (slot: ModelSlot, candidate: LbSlotEndpointRef) => {
-  const model = getCandidateModelValue(slot, candidate)
-  const allowed = getAllowedCodexEffortsByModel(model)
-
-  if (candidate.customReasoningEffort && allowed.includes(candidate.customReasoningEffort)) {
-    return candidate.customReasoningEffort
-  }
-
-  if (allowed.includes(props.form.reasoningEffort[slot])) {
-    return props.form.reasoningEffort[slot]
-  }
-
-  return allowed[0]
+  const endpoint = props.form.endpointOptions.find(item => item.id === candidate.endpointId)
+  return toEffortOptions(model, getCandidateReasoningEffortValue(slot, candidate), endpoint?.codexEffortCapabilityMap?.[model])
 }
 
 const getConverterLabel = (converter: LbConverterType) => {
@@ -1414,7 +1385,7 @@ const getSlotCandidateSummary = (slot: ModelSlot, candidate: LbSlotEndpointRef) 
   if (converter === 'codex') {
     const model = getCandidateModelValue(slot, candidate)
     const effort = getCandidateReasoningEffortValue(slot, candidate)
-    const effortLabel = effortLabelMap[effort] || effort
+    const effortLabel = effortLabels.value.get(effort) || effort
     return `${converterLabel} · ${model} · ${effortLabel}`
   }
 
@@ -1441,46 +1412,37 @@ const handleUpdateSlotCandidateReasoningEffort = (slot: ModelSlot, idx: number, 
   }))
 }
 
-const effortLabelMap: Record<string, string> = {
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-  xhigh: 'Extra High',
-  max: 'Max',
-  ultra: 'Ultra',
-  get persistent() { return t('effortPersistent') },
-}
+const effortLabels = computed(() => new Map([
+  ['low', 'Low'],
+  ['medium', 'Medium'],
+  ['high', 'High'],
+  ['xhigh', 'Extra High'],
+  ['max', 'Max'],
+  ['ultra', 'Ultra'],
+  ['persistent', t('effortPersistent')],
+]))
 
-const toEffortOptions = (efforts: string[]) =>
-  efforts.map((effort) => ({ value: effort, label: effortLabelMap[effort] || effort }))
+const toEffortOptions = (model: string, current: string, endpointPresets: string[] = []) => {
+  const labels = effortLabels.value
+  const values = new Set([
+    ...endpointPresets,
+    ...(props.form.codexEffortCapabilityMap[model] || []),
+    ...labels.keys(),
+    current,
+  ])
+  return [...values].filter(Boolean).map(value => ({ value, label: labels.get(value) || value }))
+}
 
 const codexEffortOptionsBySlot = computed(() => {
-  const getSlotOptions = (model: string) => {
-    const capabilities = props.form.codexEffortCapabilityMap[model] || ['medium', 'high']
-    return toEffortOptions(capabilities)
-  }
+  const getSlotOptions = (slot: ModelSlot) =>
+    toEffortOptions(props.form.codexModelMapping[slot], props.form.reasoningEffort[slot])
 
   return {
-    opus: getSlotOptions(props.form.codexModelMapping.opus),
-    sonnet: getSlotOptions(props.form.codexModelMapping.sonnet),
-    haiku: getSlotOptions(props.form.codexModelMapping.haiku),
+    opus: getSlotOptions('opus'),
+    sonnet: getSlotOptions('sonnet'),
+    haiku: getSlotOptions('haiku'),
   }
 })
-
-const ensureEffortCompatible = (slot: ModelSlot) => {
-  const model = props.form.codexModelMapping[slot]
-  const currentEffort = props.form.reasoningEffort[slot]
-  const allowed = props.form.codexEffortCapabilityMap[model] || ['medium', 'high']
-  if (!allowed.includes(currentEffort)) {
-    emit('update:form', {
-      ...props.form,
-      reasoningEffort: {
-        ...props.form.reasoningEffort,
-        [slot]: allowed[0],
-      },
-    })
-  }
-}
 
 const ensureGeminiModelCompatible = (slot: ModelSlot) => {
   const allowed = props.form.geminiModelPreset
@@ -1498,9 +1460,6 @@ const ensureGeminiModelCompatible = (slot: ModelSlot) => {
   }
 }
 
-watch(() => props.form.codexModelMapping.opus, () => ensureEffortCompatible('opus'))
-watch(() => props.form.codexModelMapping.sonnet, () => ensureEffortCompatible('sonnet'))
-watch(() => props.form.codexModelMapping.haiku, () => ensureEffortCompatible('haiku'))
 watch(
   () => props.form.geminiModelPreset,
   () => {

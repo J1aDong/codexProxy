@@ -393,8 +393,8 @@ pub struct ProxyConfig {
     pub max_concurrency: u32,
     #[serde(rename = "ignoreProbeRequests", default)]
     pub ignore_probe_requests: bool,
-    /// Grok compatibility switch. Native Codex Responses streams drop events Grok
-    /// Build cannot deserialize: `response.metadata`, `keepalive`, and `ping`.
+    /// Grok compatibility switch. Native Codex Responses streams keep only the
+    /// event names Grok's Responses parser accepts and drop every other SSE event.
     #[serde(
         rename = "dropResponseMetadata",
         default = "default_drop_response_metadata"

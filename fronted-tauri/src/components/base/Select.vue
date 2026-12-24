@@ -34,6 +34,17 @@
         v-if="isOpen"
         class="absolute z-50 w-full mt-1 bg-white dark:bg-slate-800 rounded-lg shadow-lg border border-gray-200 dark:border-slate-600 max-h-60 overflow-y-auto"
       >
+        <form v-if="customPlaceholder" class="flex items-center gap-1 p-2" @submit.prevent="submitCustom">
+          <input
+            v-model="customValue"
+            :placeholder="customPlaceholder"
+            :aria-label="customPlaceholder"
+            class="min-w-0 flex-1 rounded-md px-2 py-1.5 text-sm bg-gray-100 dark:bg-slate-700 dark:text-white"
+            @keydown.esc="closeDropdown"
+          />
+          <button type="submit" :disabled="!customValue.trim()" :aria-label="customPlaceholder"
+            class="px-2 text-apple-blue dark:text-accent-blue disabled:opacity-40">↵</button>
+        </form>
         <div
           v-for="option in options"
           :key="option.value"
@@ -71,6 +82,7 @@ const props = defineProps({
     type: String,
     default: '',
   },
+  customPlaceholder: String,
   modelValue: {
     type: [String, Number],
     default: '',
@@ -92,6 +104,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'change'])
 
 const isOpen = ref(false)
+const customValue = ref('')
 const rootRef = ref<HTMLElement | null>(null)
 const labelRef = ref<HTMLSpanElement | null>(null)
 let fittyInstance: FittyInstance | null = null
@@ -102,6 +115,7 @@ const selectedOption = computed(() => {
 
 const toggleDropdown = () => {
   if (!props.disabled) {
+    customValue.value = ''
     isOpen.value = !isOpen.value
   }
 }
@@ -131,6 +145,11 @@ const selectOption = (option: Option) => {
   emit('update:modelValue', option.value)
   emit('change', option.value)
   isOpen.value = false
+}
+
+const submitCustom = () => {
+  const value = customValue.value.trim()
+  if (value) selectOption({ value, label: value })
 }
 
 const fitLabelToWidth = async () => {

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Serialize, Deserialize, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum ReasoningEffort {
     Persistent,
@@ -11,10 +11,12 @@ pub enum ReasoningEffort {
     #[default]
     Medium,
     Low,
+    #[serde(untagged)]
+    Custom(String),
 }
 
 impl ReasoningEffort {
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             ReasoningEffort::Persistent => "persistent",
             ReasoningEffort::Ultra => "ultra",
@@ -23,21 +25,23 @@ impl ReasoningEffort {
             ReasoningEffort::High => "high",
             ReasoningEffort::Medium => "medium",
             ReasoningEffort::Low => "low",
+            ReasoningEffort::Custom(value) => value,
         }
     }
 }
 
 impl ReasoningEffort {
     pub fn from_str(s: &str) -> Self {
-        match s.to_lowercase().as_str() {
+        let s = s.trim();
+        match s.to_ascii_lowercase().as_str() {
             "persistent" => ReasoningEffort::Persistent,
             "ultra" => ReasoningEffort::Ultra,
             "max" => ReasoningEffort::Max,
             "xhigh" => ReasoningEffort::Xhigh,
             "high" => ReasoningEffort::High,
-            "medium" => ReasoningEffort::Medium,
+            "" | "medium" => ReasoningEffort::Medium,
             "low" => ReasoningEffort::Low,
-            _ => ReasoningEffort::Medium,
+            _ => ReasoningEffort::Custom(s.to_owned()),
         }
     }
 }
@@ -73,6 +77,14 @@ impl Default for ReasoningEffortMapping {
 }
 
 impl ReasoningEffortMapping {
+    pub fn uniform(effort: ReasoningEffort) -> Self {
+        Self {
+            opus: effort.clone(),
+            sonnet: effort.clone(),
+            haiku: effort,
+        }
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -97,13 +109,13 @@ pub fn get_reasoning_effort(model: &str, mapping: &ReasoningEffortMapping) -> Re
     let model_lower = model.to_lowercase();
 
     if model_lower.contains("opus") {
-        return mapping.opus;
+        return mapping.opus.clone();
     }
     if model_lower.contains("sonnet") {
-        return mapping.sonnet;
+        return mapping.sonnet.clone();
     }
     if model_lower.contains("haiku") {
-        return mapping.haiku;
+        return mapping.haiku.clone();
     }
 
     ReasoningEffort::Medium

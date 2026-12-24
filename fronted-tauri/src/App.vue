@@ -580,7 +580,6 @@ const migrateCodexModelMapping = (mapping: { opus: string; sonnet: string; haiku
 })
 
 const normalizeCapabilityMap = (input: unknown): CodexEffortCapabilityMap => {
-  const allowedEfforts = new Set(ASTRA_EFFORTS)
   const fallback = JSON.parse(JSON.stringify(DEFAULT_CONFIG.codexEffortCapabilityMap)) as CodexEffortCapabilityMap
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return fallback
@@ -589,9 +588,9 @@ const normalizeCapabilityMap = (input: unknown): CodexEffortCapabilityMap => {
   const result: CodexEffortCapabilityMap = {}
   for (const [model, effortsValue] of Object.entries(input as Record<string, unknown>)) {
     if (!model.trim() || !Array.isArray(effortsValue)) continue
-    const normalizedEfforts = effortsValue
-      .map((effort) => (typeof effort === 'string' ? effort.toLowerCase() : ''))
-      .filter((effort, index, arr) => effort && allowedEfforts.has(effort) && arr.indexOf(effort) === index)
+    const normalizedEfforts = [...new Set(effortsValue
+      .map((effort) => (typeof effort === 'string' ? effort.trim() : ''))
+      .filter(Boolean))]
 
     if (normalizedEfforts.length > 0) {
       result[model] = normalizedEfforts
@@ -602,7 +601,7 @@ const normalizeCapabilityMap = (input: unknown): CodexEffortCapabilityMap => {
     return fallback
   }
 
-  // 给旧预设补上新模型，保留用户为该模型指定的档位范围。
+  // 给旧配置补上新模型，保留用户的推荐列表。
   result[ASTRA_MODEL] ??= [...ASTRA_EFFORTS]
   return result
 }

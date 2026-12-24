@@ -43,10 +43,20 @@ fn test_reasoning_effort_from_str() {
     assert_eq!(ReasoningEffort::from_str("HIGH"), ReasoningEffort::High);
     assert_eq!(ReasoningEffort::from_str("Medium"), ReasoningEffort::Medium);
     assert_eq!(ReasoningEffort::from_str("low"), ReasoningEffort::Low);
-    assert_eq!(
-        ReasoningEffort::from_str("invalid"),
-        ReasoningEffort::Medium
-    ); // default
+    assert_eq!(ReasoningEffort::from_str(""), ReasoningEffort::Medium);
+}
+
+#[test]
+fn codex_custom_effort_preserves_provider_spelling() {
+    let name = "Future-v2";
+    let effort = ReasoningEffort::from_str(name);
+    assert_eq!(effort.as_str(), name);
+    let mapping: ReasoningEffortMapping = serde_json::from_value(serde_json::json!({
+        "sonnet": name
+    }))
+    .unwrap();
+    assert_eq!(get_reasoning_effort("claude-sonnet", &mapping), effort);
+    assert_eq!(serde_json::to_value(mapping).unwrap()["sonnet"], name);
 }
 
 #[test]
@@ -54,7 +64,7 @@ fn codex_extended_efforts_survive_config_round_trip() {
     for name in ["persistent", "max", "ultra"] {
         let effort = ReasoningEffort::from_str(&name.to_uppercase());
         assert_eq!(effort.as_str(), name);
-        let encoded = serde_json::to_value(effort).unwrap();
+        let encoded = serde_json::to_value(&effort).unwrap();
         assert_eq!(encoded, name);
         assert_eq!(
             serde_json::from_value::<ReasoningEffort>(encoded).unwrap(),

@@ -5,8 +5,60 @@ use serde_json::Value;
 use std::convert::Infallible;
 use tokio::sync::broadcast;
 
-/// Events Grok Build's Responses parser rejects. An unknown `type` fails the whole turn.
-const GROK_INCOMPATIBLE_EVENTS: &[&str] = &["response.metadata", "keepalive", "ping"];
+/// Event names copied from Grok's failure at 2026-11-14 11:47:
+/// `unknown variant responsesapi.websocket_timing, expected one of ...`.
+/// The list is sorted for binary search. Any other SSE event name fails the turn.
+const GROK_ACCEPTED_EVENTS: &[&str] = &[
+    "error",
+    "response.code_interpreter_call.completed",
+    "response.code_interpreter_call.in_progress",
+    "response.code_interpreter_call.interpreting",
+    "response.code_interpreter_call_code.delta",
+    "response.code_interpreter_call_code.done",
+    "response.completed",
+    "response.content_part.added",
+    "response.content_part.done",
+    "response.created",
+    "response.custom_tool_call_input.delta",
+    "response.custom_tool_call_input.done",
+    "response.failed",
+    "response.file_search_call.completed",
+    "response.file_search_call.in_progress",
+    "response.file_search_call.searching",
+    "response.function_call_arguments.delta",
+    "response.function_call_arguments.done",
+    "response.image_generation_call.completed",
+    "response.image_generation_call.generating",
+    "response.image_generation_call.in_progress",
+    "response.image_generation_call.partial_image",
+    "response.in_progress",
+    "response.incomplete",
+    "response.mcp_call.completed",
+    "response.mcp_call.failed",
+    "response.mcp_call.in_progress",
+    "response.mcp_call_arguments.delta",
+    "response.mcp_call_arguments.done",
+    "response.mcp_list_tools.completed",
+    "response.mcp_list_tools.failed",
+    "response.mcp_list_tools.in_progress",
+    "response.output_item.added",
+    "response.output_item.done",
+    "response.output_text.annotation.added",
+    "response.output_text.delta",
+    "response.output_text.done",
+    "response.queued",
+    "response.reasoning_summary_part.added",
+    "response.reasoning_summary_part.done",
+    "response.reasoning_summary_text.delta",
+    "response.reasoning_summary_text.done",
+    "response.reasoning_text.delta",
+    "response.reasoning_text.done",
+    "response.refusal.delta",
+    "response.refusal.done",
+    "response.web_search_call.completed",
+    "response.web_search_call.in_progress",
+    "response.web_search_call.searching",
+];
 
 #[derive(Default)]
 struct GrokCompatFilter {
@@ -23,7 +75,7 @@ impl GrokCompatFilter {
             let delimiter: Vec<u8> = self.buffer[pos..pos + delim_len].to_vec();
             self.buffer.drain(..pos + delim_len);
             if let Some(event) = grok_incompatible_event_name(&frame) {
-                log_dropped(log_tx, request_id, event);
+                log_dropped(log_tx, request_id, &event);
                 continue;
             }
             output.extend(frame);
@@ -39,7 +91,7 @@ impl GrokCompatFilter {
         }
         let rest = std::mem::take(&mut self.buffer);
         if let Some(event) = grok_incompatible_event_name(&rest) {
-            log_dropped(log_tx, request_id, event);
+            log_dropped(log_tx, request_id, &event);
             Vec::new()
         } else {
             rest
@@ -48,10 +100,11 @@ impl GrokCompatFilter {
 }
 
 fn log_dropped(log_tx: &broadcast::Sender<String>, request_id: &str, event: &str) {
-    let _ = log_tx.send(format!(
-        "[Req] #{} dropped unsupported SSE event {event}",
-        request_id
-    ));
+    let message = format!("[Req] #{} dropped unsupported SSE event {event}", request_id);
+    let _ = log_tx.send(message.clone());
+    if let Some(logger) = crate::logger::AppLogger::get() {
+        logger.log(&message);
+    }
 }
 
 fn find_frame_delimiter(buffer: &[u8]) -> Option<(usize, usize)> {
@@ -72,46 +125,66 @@ fn find_frame_delimiter(buffer: &[u8]) -> Option<(usize, usize)> {
     }
 }
 
-fn incompatible_event_label(name: &str) -> Option<&'static str> {
-    GROK_INCOMPATIBLE_EVENTS
-        .iter()
-        .copied()
-        .find(|event| *event == name)
+fn rejected_event_name(name: &str) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty() || GROK_ACCEPTED_EVENTS.binary_search(&name).is_ok() {
+        None
+    } else {
+        Some(name.to_string())
+    }
 }
 
 /// `dropResponseMetadata` is the Grok compatibility switch. It drops native Responses
-/// frames whose SSE name or JSON `type` Grok Build cannot deserialize.
-fn grok_incompatible_event_name(frame: &[u8]) -> Option<&'static str> {
+/// frames whose SSE name or JSON `type` is outside Grok's parser.
+fn grok_incompatible_event_name(frame: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(frame);
     for line in text.split(['\n', '\r']) {
         let line = line.trim();
         if let Some(name) = line.strip_prefix("event:") {
-            if let Some(label) = incompatible_event_label(name.trim()) {
+            if let Some(label) = rejected_event_name(name) {
                 return Some(label);
             }
         }
-        let Some(data) = line.strip_prefix("data:") else {
-            continue;
-        };
-        let data = data.trim();
-        if data.is_empty() || data == "[DONE]" {
+        if let Some(data) = line.strip_prefix("data:") {
+            let data = data.trim();
+            if data.is_empty() || data == "[DONE]" {
+                continue;
+            }
+            if let Some(label) = json_rejected_type(data) {
+                return Some(label);
+            }
             continue;
         }
-        if let Some(label) = serde_json::from_str::<Value>(data)
-            .ok()
-            .and_then(|value| value.get("type").and_then(Value::as_str).map(str::to_string))
-            .as_deref()
-            .and_then(incompatible_event_label)
-        {
+        if let Some(label) = json_rejected_type(line) {
             return Some(label);
         }
     }
     None
 }
 
+fn json_rejected_type(data: &str) -> Option<String> {
+    let name = serde_json::from_str::<Value>(data)
+        .ok()?
+        .get("type")?
+        .as_str()?
+        .to_string();
+    rejected_event_name(&name)
+}
+
 enum FilterPhase {
     Reading,
     Done,
+}
+
+pub(super) fn filter_sse_bytes(
+    bytes: &[u8],
+    log_tx: &broadcast::Sender<String>,
+    request_id: &str,
+) -> Vec<u8> {
+    let mut filter = GrokCompatFilter::default();
+    let mut output = filter.push(bytes, log_tx, request_id);
+    output.extend(filter.finish(log_tx, request_id));
+    output
 }
 
 pub(super) fn map_native_passthrough_stream<S, E>(
@@ -218,26 +291,69 @@ mod tests {
     }
 
     #[test]
+    fn accepted_events_match_grok_parser_order() {
+        assert!(GROK_ACCEPTED_EVENTS.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(GROK_ACCEPTED_EVENTS.contains(&"response.queued"));
+        assert!(GROK_ACCEPTED_EVENTS.contains(&"error"));
+        assert!(!GROK_ACCEPTED_EVENTS.contains(&"responsesapi.websocket_timing"));
+    }
+
+    #[test]
     fn drops_metadata_event_and_keeps_text_that_mentions_the_name() {
         let frame = b"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"see response.metadata\"}\n\n";
         assert!(grok_incompatible_event_name(frame).is_none());
         assert_eq!(
             grok_incompatible_event_name(
                 b"event: response.metadata\ndata: {\"type\":\"response.metadata\",\"metadata\":{}}\n\n"
-            ),
+            )
+            .as_deref(),
             Some("response.metadata")
         );
         assert_eq!(
-            grok_incompatible_event_name(b"data: {\"type\":\"response.metadata\"}\n\n"),
+            grok_incompatible_event_name(b"data: {\"type\":\"response.metadata\"}\n\n").as_deref(),
             Some("response.metadata")
         );
         assert_eq!(
-            grok_incompatible_event_name(b"data: {\"type\":\"keepalive\"}\n\n"),
+            grok_incompatible_event_name(b"data: {\"type\":\"keepalive\"}\n\n").as_deref(),
             Some("keepalive")
         );
         assert_eq!(
-            grok_incompatible_event_name(b"event: ping\ndata: {\"type\": \"ping\"}\n\n"),
+            grok_incompatible_event_name(b"event: ping\ndata: {\"type\": \"ping\"}\n\n").as_deref(),
             Some("ping")
+        );
+        assert_eq!(
+            grok_incompatible_event_name(
+                b"event: codex.rate_limits\ndata: {\"type\":\"codex.rate_limits\",\"rate_limits\":{}}\n\n"
+            )
+            .as_deref(),
+            Some("codex.rate_limits")
+        );
+        assert_eq!(
+            grok_incompatible_event_name(b"data: {\"type\":\"codex.rate_limits\"}\n\n").as_deref(),
+            Some("codex.rate_limits")
+        );
+        assert!(grok_incompatible_event_name(
+            b"event: response.queued\ndata: {\"type\":\"response.queued\",\"response\":{\"status\":\"queued\"}}\n\n"
+        )
+        .is_none());
+        assert_eq!(
+            grok_incompatible_event_name(
+                b"event: response.audio.done\ndata: {\"sequence_number\":2,\"type\":\"response.audio.done\"}\n\n"
+            )
+            .as_deref(),
+            Some("response.audio.done")
+        );
+        assert_eq!(
+            grok_incompatible_event_name(
+                b"event: responsesapi.websocket_timing\ndata: {\"type\":\"responsesapi.websocket_timing\"}\n\n"
+            )
+            .as_deref(),
+            Some("responsesapi.websocket_timing")
+        );
+        assert_eq!(
+            grok_incompatible_event_name(b"{\"type\":\"response.metadata\",\"response_id\":\"resp_1\"}\n")
+                .as_deref(),
+            Some("response.metadata")
         );
         assert!(grok_incompatible_event_name(
             b"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"keepalive inside text\"}\n\n"
@@ -308,7 +424,19 @@ mod tests {
                 b"event: ping\ndata: {\"type\": \"ping\"}\n\n",
             )),
             Ok(Bytes::from_static(
+                b"event: codex.rate_limits\ndata: {\"type\":\"codex.rate_limits\",\"rate_limits\":{}}\n\n",
+            )),
+            Ok(Bytes::from_static(
                 b"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"keep going\"}\n\n",
+            )),
+            Ok(Bytes::from_static(
+                b"event: response.queued\ndata: {\"type\":\"response.queued\"}\n\n",
+            )),
+            Ok(Bytes::from_static(
+                b"event: response.audio.done\ndata: {\"sequence_number\":2,\"type\":\"response.audio.done\"}\n\n",
+            )),
+            Ok(Bytes::from_static(
+                b"event: responsesapi.websocket_timing\ndata: {\"type\":\"responsesapi.websocket_timing\"}\n\n",
             )),
             Ok(Bytes::from_static(
                 b"event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n",
@@ -324,8 +452,12 @@ mod tests {
         assert!(payload.contains("response.created"));
         assert!(payload.contains("keep going"));
         assert!(payload.contains("response.completed"));
+        assert!(payload.contains("response.queued"));
         assert!(!payload.contains("keepalive"));
         assert!(!payload.contains("\"ping\""));
+        assert!(!payload.contains("codex.rate_limits"));
+        assert!(!payload.contains("response.audio.done"));
+        assert!(!payload.contains("responsesapi.websocket_timing"));
     }
 
     #[tokio::test]

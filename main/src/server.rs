@@ -616,12 +616,8 @@ fn transform_request_with_optional_codex_effort_override(
 ) -> (Value, String) {
     if converter.eq_ignore_ascii_case("codex") {
         if let Some(override_effort) = reasoning_effort_override {
-            let override_mapping = ReasoningEffortMapping::new()
-                .with_opus(override_effort)
-                .with_sonnet(override_effort)
-                .with_haiku(override_effort);
             let mut override_ctx = ctx.clone();
-            override_ctx.reasoning_mapping = override_mapping;
+            override_ctx.reasoning_mapping = ReasoningEffortMapping::uniform(override_effort);
             return request_backend.transform_request(
                 anthropic_body,
                 Some(log_tx),
@@ -4500,6 +4496,17 @@ let upstream_response = match upstream_req.send().await {
         response_builder = response_builder.header(name.as_str(), value.as_str());
     }
 
+    let response_bytes = if drop_response_metadata && sse_body_needs_grok_filter(&response_headers, &response_bytes)
+    {
+        Bytes::from(native_passthrough::filter_sse_bytes(
+            &response_bytes,
+            &log_tx,
+            request_id,
+        ))
+    } else {
+        response_bytes
+    };
+
     let _ = log_tx.send(format!(
         "[Req] #{} mode=native_codex response_len={}",
         request_id, response_bytes.len()
@@ -4510,6 +4517,18 @@ let upstream_response = match upstream_req.send().await {
             Full::new(response_bytes).map_err(|_: Infallible| unreachable!()),
         ))
         .unwrap())
+}
+
+fn sse_body_needs_grok_filter(headers: &[(String, String)], body: &[u8]) -> bool {
+    let content_type_is_sse = headers.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("content-type")
+            && value.to_ascii_lowercase().contains("text/event-stream")
+    });
+    if content_type_is_sse {
+        return true;
+    }
+    let head = &body[..body.len().min(64)];
+    head.starts_with(b"event:") || head.starts_with(b"data:") || head.starts_with(b":")
 }
 
 fn map_native_passthrough_stream<S, E>(
@@ -6195,10 +6214,7 @@ async fn handle_request(
         let mut count_tokens_ctx = ctx.clone();
         if route_selection.converter.eq_ignore_ascii_case("codex") {
             if let Some(override_effort) = route_selection.reasoning_effort_override {
-                count_tokens_ctx.reasoning_mapping = ReasoningEffortMapping::new()
-                    .with_opus(override_effort)
-                    .with_sonnet(override_effort)
-                    .with_haiku(override_effort);
+                count_tokens_ctx.reasoning_mapping = ReasoningEffortMapping::uniform(override_effort);
             }
         }
         let codex_v1_endpoint_key = if route_selection.converter.eq_ignore_ascii_case("codex") {
@@ -6545,6 +6561,7 @@ async fn handle_request(
         let route_effort = if route_selection.converter.eq_ignore_ascii_case("codex") {
             route_selection
                 .reasoning_effort_override
+                .as_ref()
                 .map(|effort| effort.as_str().to_string())
                 .unwrap_or_else(|| {
                     crate::models::get_reasoning_effort(input_model, &ctx.reasoning_mapping)
@@ -9201,7 +9218,7 @@ mod tests {
     }
 
     #[test]
-    fn codex_persistent_candidate_respects_explicit_thinking_disable() {
+    fn codex_custom_effort_candidate_respects_explicit_thinking_disable() {
         let ctx = test_transform_context("codex");
         let backend = super::build_backend_by_converter("codex");
         let log_tx = broadcast::channel(8).0;
@@ -9210,7 +9227,7 @@ mod tests {
             "messages": [{"role": "user", "content": "检查项目"}]
         }))
         .unwrap();
-        let encode = |request: &AnthropicRequest| {
+        let encode = |request: &AnthropicRequest, effort: &str| {
             super::transform_request_with_optional_codex_effort_override(
                 "codex",
                 &backend,
@@ -9218,14 +9235,17 @@ mod tests {
                 &log_tx,
                 &ctx,
                 "gpt-6.3-astra",
-                Some(super::ReasoningEffort::from_str("persistent")),
+                Some(super::ReasoningEffort::from_str(effort)),
                 true,
             )
             .0
         };
-        assert_eq!(encode(&request)["reasoning"]["effort"], "persistent");
+        for effort in ["persistent", "Future-v2"] {
+            assert_eq!(encode(&request, effort)["reasoning"]["effort"], effort);
+        }
         request.thinking = Some(serde_json::from_value(json!({"type": "disabled"})).unwrap());
-        assert!(encode(&request).get("reasoning").is_none());
+        assert!(encode(&request, "persistent").get("reasoning").is_none());
+        assert!(encode(&request, "Future-v2").get("reasoning").is_none());
     }
 
     #[test]
